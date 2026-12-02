@@ -99,7 +99,7 @@ Verified with Pi `1.6.0` in a real TUI, using a test provider and a disposable f
 | Timeout after 1000 ms | The dialog closes without executing the command. |
 | Headless `-p` | The command is denied by default. |
 | RPC `--mode rpc` | The command is denied by default with `Blocked by approval gate`. |
-| Subagent environment | `PI_SUBAGENT_CHILD=1` denies the command without a dialog. |
+| Child sessions (print mode) | Non-TUI or UI-less contexts deny the command without a dialog; no environment variable is used. |
 | Long command in fullscreen | Page Down reveals lines below the initial viewport. |
 | `user_bash` | The `!` command prompts and executes only if allowed. |
 | `shellCommandPrefix` | The configured prefix is applied. |

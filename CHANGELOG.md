@@ -50,4 +50,4 @@
 - Replaced the `bash` execution boundary: after approval a one-shot command+cwd fingerprint is written and consumed by the spawn hook.
 - Added the `ApprovalView` dialog: full command, cwd, reason, risk, Allow once/Deny, scrolling, 500ms arm.
 - RPC/headless/subagent requests are denied by default.
-- Verified default denial on real Pi RPC and with `PI_SUBAGENT_CHILD=1`.
+- Verified default denial on real Pi RPC and in headless/UI-less child sessions.

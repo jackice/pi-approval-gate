@@ -139,15 +139,15 @@ describe("createApprovalPrompt", () => {
     void prompt;
   });
 
-  it("returns deny without opening UI in rpc/print or subagent", async () => {
+  it("returns deny without opening UI in rpc/print/json or without UI", async () => {
     for (const mode of ["rpc", "print", "json"] as const) {
       const ui = new FakeUi();
       await expect(createApprovalPrompt(request, context(mode, ui), { armMs: 0 }).promise).resolves.toBe("deny");
       expect(ui.custom).not.toHaveBeenCalled();
     }
-    vi.stubEnv("PI_SUBAGENT_CHILD", "1");
-    const ui = new FakeUi();
-    await expect(createApprovalPrompt(request, context("tui", ui), { armMs: 0 }).promise).resolves.toBe("deny");
+    const headlessUi = new FakeUi();
+    await expect(createApprovalPrompt(request, { ...context("tui", headlessUi), hasUI: false }, { armMs: 0 }).promise).resolves.toBe("deny");
+    expect(headlessUi.custom).not.toHaveBeenCalled();
   });
 
   it("enforces the arm delay before allowing", async () => {

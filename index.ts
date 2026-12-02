@@ -101,6 +101,13 @@ export default function approvalGateExtension(pi: ExtensionAPI): void {
       let authorization: ApprovalAuthorization | undefined;
       let approvalRequest: ApprovalRequest | undefined;
       if (verdict.decision === "prompt") {
+        if (ctx.mode !== "tui" || !ctx.hasUI) {
+          return {
+            content: [{ type: "text", text: "Blocked by approval gate (deny); command was not executed." }],
+            isError: true,
+            details: undefined,
+          };
+        }
         const approved = await gate.request(
           {
             sessionId: ctx.sessionManager.getSessionId(),
@@ -206,6 +213,9 @@ export default function approvalGateExtension(pi: ExtensionAPI): void {
     let authorization: ApprovalAuthorization | undefined;
     let request: ApprovalRequest | undefined;
     if (verdict.decision === "prompt") {
+      if (ctx.mode !== "tui" || !ctx.hasUI) {
+        return { result: { output: "Blocked by approval gate (deny); command was not executed.", exitCode: 1, cancelled: true, truncated: false } };
+      }
       const approved = await gate.request(
         {
           sessionId: ctx.sessionManager.getSessionId(),

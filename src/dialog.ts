@@ -15,7 +15,8 @@ export function createApprovalPrompt(
   ctx: ExtensionContext,
   options: ApprovalPromptOptions,
 ): PromptHandle {
-  if (ctx.mode !== "tui" || !ctx.hasUI || process.env.PI_SUBAGENT_CHILD === "1") {
+  // headless（print/rpc/json）或没有 UI 时不弹窗，直接拒绝；不再依赖进程级环境变量区分 child。
+  if (ctx.mode !== "tui" || !ctx.hasUI) {
     return { promise: Promise.resolve("deny"), cancel: () => {} };
   }
 
