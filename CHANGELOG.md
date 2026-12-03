@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.1
+
+- Deny `prompt` decisions in non-TUI or UI-less contexts before creating an approval request; child/print sessions no longer enqueue a dialog.
+- Removed the `PI_SUBAGENT_CHILD` process-global environment check from the dialog and its tests/docs.
+
 ## 0.2.0
 
 - Configurable policy in `settings.json` under `approvalGate`: `mode`, `patterns` (ordered `match`/`approval` glob rules), `extraDangerous`, and `redirects`. Read on every command, so edits apply without a restart or a new release.
