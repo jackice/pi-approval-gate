@@ -5,4 +5,4 @@ allowBuilds:
   "@google/genai": false
   protobufjs: false
 minimumReleaseAgeExclude:
-  - '@jackice/pi-ui@0.4.2'
+  - '@jackice/pi-ui@0.4.2 || 0.10.0'

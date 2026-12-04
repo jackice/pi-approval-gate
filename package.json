@@ -1,6 +1,6 @@
 {
   "name": "@jackice/pi-approval-gate",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "description": "Dangerous bash approval gate for Pi with final execution-parameter binding.",
   "type": "module",
   "license": "MIT",
@@ -39,7 +39,7 @@
     "prepublishOnly": "pnpm test && pnpm typecheck"
   },
   "dependencies": {
-    "@jackice/pi-ui": "0.4.2"
+    "@jackice/pi-ui": "^0.10.0"
   },
   "peerDependencies": {
     "@earendil-works/pi-coding-agent": "*",

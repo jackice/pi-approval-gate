@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.2
+
+- Depend on `@jackice/pi-ui ^0.10.0` so Pi installations no longer keep a second 0.4.2 copy of the UI.
+
 ## 0.2.1
 
 - Deny `prompt` decisions in non-TUI or UI-less contexts before creating an approval request; child/print sessions no longer enqueue a dialog.
