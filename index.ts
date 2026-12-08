@@ -1,6 +1,8 @@
 import { randomUUID } from "node:crypto";
+import { homedir } from "node:os";
 
 import { realpathSync } from "node:fs";
+import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import {
@@ -18,6 +20,7 @@ import { ApprovalGate, type ApprovalAuthorization, type ApprovalRequest } from "
 import { parsePolicyConfig } from "./src/policy-config.ts";
 import { evaluatePolicy } from "./src/policy-rules.ts";
 import { uvGuard } from "./src/uv-guard.ts";
+import { ACTIVITY_REQUEST, ActivityError, ExecutionActivityStore, activityReplyTopic } from "./src/execution-activity.ts";
 
 const DEFAULT_TIMEOUT_MS = 120_000;
 const DEFAULT_ARM_MS = 500;
@@ -63,6 +66,10 @@ export default function approvalGateExtension(pi: ExtensionAPI): void {
   const timeoutMs = () =>
     numberFlag(pi, "approval-timeout-ms", "PI_APPROVAL_TIMEOUT_MS", DEFAULT_TIMEOUT_MS);
   const gate = new ApprovalGate({ timeoutMs, maxPending: MAX_PENDING });
+  const activityEnabled = (): boolean => process.env.PI_APPROVAL_ACTIVITY === "1" || approvalGateSettings(pi) !== undefined && (approvalGateSettings(pi) as { activity?: unknown }).activity === true;
+  const activity = activityEnabled()
+    ? new ExecutionActivityStore(path.join(process.env.PI_CODING_AGENT_DIR ?? path.join(homedir(), ".pi", "agent"), "approval-gate", "activity"))
+    : undefined;
   const selfPath = fileURLToPath(import.meta.url);
   let shadowed = false;
 
@@ -75,11 +82,33 @@ export default function approvalGateExtension(pi: ExtensionAPI): void {
     async execute(toolCallId, params, signal, onUpdate, ctx) {
       const command = params.command;
       const cwd = ctx.cwd;
+      if (activity !== undefined) {
+        try {
+          if (activity.activeLease() !== undefined) {
+            return { content: [{ type: "text", text: "Blocked: managed quiescence lease is active; retry after it is released." }], isError: true, details: undefined };
+          }
+        } catch {
+          return { content: [{ type: "text", text: "Blocked: execution activity state is unreadable." }], isError: true, details: undefined };
+        }
+      }
+      let execution: { executionId: string } | undefined;
+      const finishExecution = (cleanup: "confirmed" | "unknown") => {
+        if (activity === undefined || execution === undefined) return;
+        try { activity.finish(execution.executionId, { cleanup }); } catch { /* keep original outcome */ }
+      };
+      if (activity !== undefined) {
+        try {
+          execution = activity.registerPending({ source: "tool_bash", sessionId: ctx.sessionManager.getSessionId(), cwd });
+        } catch {
+          return { content: [{ type: "text", text: "Blocked: execution activity is unavailable." }], isError: true, details: undefined };
+        }
+      }
       const shell = shellSettings(pi);
       const guard = commandGuard();
       const finalCommand = shell.commandPrefix ? `${shell.commandPrefix}\n${command}` : command;
       const blocked = guard?.(finalCommand);
       if (blocked !== undefined) {
+        finishExecution("confirmed");
         return {
           content: [{ type: "text", text: blocked }],
           isError: true,
@@ -89,6 +118,7 @@ export default function approvalGateExtension(pi: ExtensionAPI): void {
       const config = policyConfig();
       const verdict = evaluatePolicy(finalCommand, config);
       if (verdict.decision === "deny") {
+        finishExecution("confirmed");
         return {
           content: [{
             type: "text",
@@ -102,6 +132,7 @@ export default function approvalGateExtension(pi: ExtensionAPI): void {
       let approvalRequest: ApprovalRequest | undefined;
       if (verdict.decision === "prompt") {
         if (ctx.mode !== "tui" || !ctx.hasUI) {
+          finishExecution("confirmed");
           return {
             content: [{ type: "text", text: "Blocked by approval gate (deny); command was not executed." }],
             isError: true,
@@ -124,6 +155,7 @@ export default function approvalGateExtension(pi: ExtensionAPI): void {
           },
         );
         if (approved.decision !== "allow_once" || approved.authorization === undefined) {
+          finishExecution("confirmed");
           return {
             content: [{ type: "text", text: `Blocked by approval gate (${approved.decision}); command was not executed.` }],
             isError: true,
@@ -134,6 +166,7 @@ export default function approvalGateExtension(pi: ExtensionAPI): void {
         approvalRequest = approved.request;
         if (signal?.aborted) {
           authorization.revoke();
+          finishExecution("confirmed");
           return {
             content: [{ type: "text", text: "Blocked by approval gate (cancelled); command was not executed." }],
             isError: true,
@@ -150,13 +183,21 @@ export default function approvalGateExtension(pi: ExtensionAPI): void {
         config,
       }));
       try {
-        return await createBashToolDefinition(cwd, options).execute(
+        if (activity !== undefined && execution !== undefined) {
+          try { activity.markRunning(execution.executionId); } catch { finishExecution("unknown"); }
+        }
+        const result = await createBashToolDefinition(cwd, options).execute(
           toolCallId,
           { ...params, command },
           signal,
           onUpdate,
           ctx,
         );
+        finishExecution("confirmed");
+        return result;
+      } catch (error) {
+        finishExecution("unknown");
+        throw error;
       } finally {
         authorization?.revoke();
       }
@@ -189,11 +230,33 @@ export default function approvalGateExtension(pi: ExtensionAPI): void {
   });
 
   pi.on("user_bash", async (event, ctx) => {
+    if (activity !== undefined) {
+      try {
+        if (activity.activeLease() !== undefined) {
+          return { result: { output: "Blocked: managed quiescence lease is active; retry after it is released.", exitCode: 1, cancelled: true, truncated: false } };
+        }
+      } catch {
+        return { result: { output: "Blocked: execution activity state is unreadable.", exitCode: 1, cancelled: true, truncated: false } };
+      }
+    }
+    let execution: { executionId: string } | undefined;
+    const finishExecution = (cleanup: "confirmed" | "unknown") => {
+      if (activity === undefined || execution === undefined) return;
+      try { activity.finish(execution.executionId, { cleanup }); } catch { /* keep original outcome */ }
+    };
+    if (activity !== undefined) {
+      try {
+        execution = activity.registerPending({ source: "user_bash", sessionId: ctx.sessionManager?.getSessionId() ?? "unknown-session", cwd: event.cwd });
+      } catch {
+        return { result: { output: "Blocked: execution activity is unavailable.", exitCode: 1, cancelled: true, truncated: false } };
+      }
+    }
     const shell = shellSettings(pi);
     const guard = commandGuard();
     const command = shell.commandPrefix ? `${shell.commandPrefix}\n${event.command}` : event.command;
     const blocked = guard?.(command);
     if (blocked !== undefined) {
+      finishExecution("confirmed");
       return {
         result: { output: blocked, exitCode: 1, cancelled: true, truncated: false },
       };
@@ -201,6 +264,7 @@ export default function approvalGateExtension(pi: ExtensionAPI): void {
     const config = policyConfig();
     const verdict = evaluatePolicy(command, config);
     if (verdict.decision === "deny") {
+      finishExecution("confirmed");
       return {
         result: {
           output: `${verdict.reason}; command was not executed.`,
@@ -214,6 +278,7 @@ export default function approvalGateExtension(pi: ExtensionAPI): void {
     let request: ApprovalRequest | undefined;
     if (verdict.decision === "prompt") {
       if (ctx.mode !== "tui" || !ctx.hasUI) {
+        finishExecution("confirmed");
         return { result: { output: "Blocked by approval gate (deny); command was not executed.", exitCode: 1, cancelled: true, truncated: false } };
       }
       const approved = await gate.request(
@@ -231,6 +296,7 @@ export default function approvalGateExtension(pi: ExtensionAPI): void {
         },
       );
       if (approved.decision !== "allow_once" || approved.authorization === undefined) {
+        finishExecution("confirmed");
         return {
           result: {
             output: `Blocked by approval gate (${approved.decision}); command was not executed.`,
@@ -242,7 +308,7 @@ export default function approvalGateExtension(pi: ExtensionAPI): void {
       }
       authorization = approved.authorization;
       request = approved.request;
-    } else if (guard === undefined) {
+    } else if (guard === undefined && activity === undefined) {
       return undefined;
     }
 
@@ -258,8 +324,16 @@ export default function approvalGateExtension(pi: ExtensionAPI): void {
             config,
           });
           try {
+            if (activity !== undefined && execution !== undefined) {
+              try { activity.markRunning(execution.executionId); } catch { finishExecution("unknown"); }
+            }
             const context = spawnHook({ command, cwd, env: options.env ?? process.env });
-            return await local.exec(context.command, context.cwd, options);
+            const result = await local.exec(context.command, context.cwd, options);
+            finishExecution("confirmed");
+            return result;
+          } catch (error) {
+            finishExecution("unknown");
+            throw error;
           } finally {
             authorization?.revoke();
           }
@@ -267,6 +341,53 @@ export default function approvalGateExtension(pi: ExtensionAPI): void {
       },
     };
   });
+
+  if (activity !== undefined) {
+    pi.events?.on(ACTIVITY_REQUEST, (raw: unknown) => {
+      void (async () => {
+        let id = "";
+        try {
+          if (raw === null || typeof raw !== "object") throw new Error("invalid request");
+          const record = raw as Record<string, unknown>;
+          id = typeof record.id === "string" ? record.id : "";
+          if (typeof record.method !== "string") throw new Error("method is required");
+          if (record.v !== 1) throw new Error("unsupported version");
+          const params = record.params !== null && typeof record.params === "object" ? record.params as Record<string, unknown> : {};
+          let result: unknown;
+          switch (record.method) {
+            case "hello":
+              result = { version: 1, generation: 1, methods: ["hello", "query", "tryAcquire", "release", "recoverRelease"] };
+              break;
+            case "query":
+              result = activity.query();
+              break;
+            case "tryAcquire":
+              result = activity.tryAcquire({
+                ownerRef: String(params.ownerRef ?? ""),
+                requestId: String(params.requestId ?? ""),
+              });
+              break;
+            case "release":
+              result = { released: activity.release({ leaseId: String(params.leaseId ?? ""), token: String(params.token ?? "") }) };
+              break;
+            case "recoverRelease":
+              result = activity.recoverRelease({ leaseId: String(params.leaseId ?? ""), requestId: String(params.requestId ?? "") });
+              break;
+            default:
+              throw new Error(`unknown method: ${String(record.method)}`);
+          }
+          pi.events?.emit(activityReplyTopic(id), { v: 1, id, ok: true, result });
+        } catch (error) {
+          pi.events?.emit(activityReplyTopic(id), {
+            v: 1,
+            id,
+            ok: false,
+            error: { code: error instanceof ActivityError ? error.code : "INVALID_REQUEST", message: error instanceof Error ? error.message : String(error) },
+          });
+        }
+      })();
+    });
+  }
 
   pi.on("session_shutdown", () => gate.cancelAll());
 }
