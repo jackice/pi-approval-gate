@@ -52,7 +52,7 @@ export type LeaseGrant =
   | { readonly granted: true; readonly leaseId: string; readonly token: string; readonly record: LeaseRecord }
   | { readonly granted: false; readonly reason: "busy" | "lease_active" | "corrupt" };
 
-export type ActivityErrorCode = "ACTIVITY_CORRUPT" | "LEASE_NOT_FOUND" | "LEASE_TOKEN" | "LEASE_ACTIVE" | "LEASE_CLEANUP_UNKNOWN";
+export type ActivityErrorCode = "ACTIVITY_CORRUPT" | "ACTIVITY_UNAVAILABLE" | "LEASE_NOT_FOUND" | "LEASE_TOKEN" | "LEASE_ACTIVE" | "LEASE_CLEANUP_UNKNOWN";
 
 export class ActivityError extends Error {
   readonly code: ActivityErrorCode;

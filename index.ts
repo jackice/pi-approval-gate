@@ -66,10 +66,23 @@ export default function approvalGateExtension(pi: ExtensionAPI): void {
   const timeoutMs = () =>
     numberFlag(pi, "approval-timeout-ms", "PI_APPROVAL_TIMEOUT_MS", DEFAULT_TIMEOUT_MS);
   const gate = new ApprovalGate({ timeoutMs, maxPending: MAX_PENDING });
-  const activityEnabled = (): boolean => process.env.PI_APPROVAL_ACTIVITY === "1" || approvalGateSettings(pi) !== undefined && (approvalGateSettings(pi) as { activity?: unknown }).activity === true;
-  const activity = activityEnabled()
-    ? new ExecutionActivityStore(path.join(process.env.PI_CODING_AGENT_DIR ?? path.join(homedir(), ".pi", "agent"), "approval-gate", "activity"))
-    : undefined;
+  let activityStore: ExecutionActivityStore | undefined;
+  let activityResolved = false;
+  const resolveActivity = (): ExecutionActivityStore | undefined => {
+    if (activityStore !== undefined) return activityStore;
+    if (activityResolved) return undefined;
+    try {
+      const settings = approvalGateSettings(pi) as { activity?: unknown } | undefined;
+      const enabled = process.env.PI_APPROVAL_ACTIVITY === "1" || settings?.activity === true;
+      activityResolved = true;
+      if (enabled) {
+        activityStore = new ExecutionActivityStore(path.join(process.env.PI_CODING_AGENT_DIR ?? path.join(homedir(), ".pi", "agent"), "approval-gate", "activity"));
+      }
+    } catch {
+      // settings 在扩展加载早期不可读；首次真实入口时重试
+    }
+    return activityStore;
+  };
   const selfPath = fileURLToPath(import.meta.url);
   let shadowed = false;
 
@@ -82,6 +95,7 @@ export default function approvalGateExtension(pi: ExtensionAPI): void {
     async execute(toolCallId, params, signal, onUpdate, ctx) {
       const command = params.command;
       const cwd = ctx.cwd;
+      const activity = resolveActivity();
       if (activity !== undefined) {
         try {
           if (activity.activeLease() !== undefined) {
@@ -205,6 +219,7 @@ export default function approvalGateExtension(pi: ExtensionAPI): void {
   });
 
   pi.on("session_start", (_event, ctx) => {
+    resolveActivity();
     const active = pi.getAllTools().find((tool) => tool.name === "bash");
     shadowed = active === undefined || !sameSourceFile(active.sourceInfo.path, selfPath);
     if (shadowed && ctx.hasUI) {
@@ -230,6 +245,7 @@ export default function approvalGateExtension(pi: ExtensionAPI): void {
   });
 
   pi.on("user_bash", async (event, ctx) => {
+    const activity = resolveActivity();
     if (activity !== undefined) {
       try {
         if (activity.activeLease() !== undefined) {
@@ -342,52 +358,52 @@ export default function approvalGateExtension(pi: ExtensionAPI): void {
     };
   });
 
-  if (activity !== undefined) {
-    pi.events?.on(ACTIVITY_REQUEST, (raw: unknown) => {
-      void (async () => {
-        let id = "";
-        try {
-          if (raw === null || typeof raw !== "object") throw new Error("invalid request");
-          const record = raw as Record<string, unknown>;
-          id = typeof record.id === "string" ? record.id : "";
-          if (typeof record.method !== "string") throw new Error("method is required");
-          if (record.v !== 1) throw new Error("unsupported version");
-          const params = record.params !== null && typeof record.params === "object" ? record.params as Record<string, unknown> : {};
-          let result: unknown;
-          switch (record.method) {
-            case "hello":
-              result = { version: 1, generation: 1, methods: ["hello", "query", "tryAcquire", "release", "recoverRelease"] };
-              break;
-            case "query":
-              result = activity.query();
-              break;
-            case "tryAcquire":
-              result = activity.tryAcquire({
-                ownerRef: String(params.ownerRef ?? ""),
-                requestId: String(params.requestId ?? ""),
-              });
-              break;
-            case "release":
-              result = { released: activity.release({ leaseId: String(params.leaseId ?? ""), token: String(params.token ?? "") }) };
-              break;
-            case "recoverRelease":
-              result = activity.recoverRelease({ leaseId: String(params.leaseId ?? ""), requestId: String(params.requestId ?? "") });
-              break;
-            default:
-              throw new Error(`unknown method: ${String(record.method)}`);
-          }
-          pi.events?.emit(activityReplyTopic(id), { v: 1, id, ok: true, result });
-        } catch (error) {
-          pi.events?.emit(activityReplyTopic(id), {
-            v: 1,
-            id,
-            ok: false,
-            error: { code: error instanceof ActivityError ? error.code : "INVALID_REQUEST", message: error instanceof Error ? error.message : String(error) },
-          });
+  pi.events?.on(ACTIVITY_REQUEST, (raw: unknown) => {
+    void (async () => {
+      let id = "";
+      try {
+        if (raw === null || typeof raw !== "object") throw new Error("invalid request");
+        const record = raw as Record<string, unknown>;
+        id = typeof record.id === "string" ? record.id : "";
+        if (typeof record.method !== "string") throw new Error("method is required");
+        if (record.v !== 1) throw new Error("unsupported version");
+        const params = record.params !== null && typeof record.params === "object" ? record.params as Record<string, unknown> : {};
+        const activity = resolveActivity();
+        if (activity === undefined) throw new ActivityError("ACTIVITY_UNAVAILABLE", "execution activity is not enabled");
+        let result: unknown;
+        switch (record.method) {
+          case "hello":
+            result = { version: 1, generation: 1, methods: ["hello", "query", "tryAcquire", "release", "recoverRelease"] };
+            break;
+          case "query":
+            result = activity.query();
+            break;
+          case "tryAcquire":
+            result = activity.tryAcquire({
+              ownerRef: String(params.ownerRef ?? ""),
+              requestId: String(params.requestId ?? ""),
+            });
+            break;
+          case "release":
+            result = { released: activity.release({ leaseId: String(params.leaseId ?? ""), token: String(params.token ?? "") }) };
+            break;
+          case "recoverRelease":
+            result = activity.recoverRelease({ leaseId: String(params.leaseId ?? ""), requestId: String(params.requestId ?? "") });
+            break;
+          default:
+            throw new Error(`unknown method: ${String(record.method)}`);
         }
-      })();
-    });
-  }
+        pi.events?.emit(activityReplyTopic(id), { v: 1, id, ok: true, result });
+      } catch (error) {
+        pi.events?.emit(activityReplyTopic(id), {
+          v: 1,
+          id,
+          ok: false,
+          error: { code: error instanceof ActivityError ? error.code : "INVALID_REQUEST", message: error instanceof Error ? error.message : String(error) },
+        });
+      }
+    })();
+  });
 
   pi.on("session_shutdown", () => gate.cancelAll());
 }

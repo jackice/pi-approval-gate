@@ -30,7 +30,7 @@ afterEach(() => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-function harness() {
+function harness(overrides: { getSettings?: () => unknown } = {}) {
   const handlers = new Map<string, Handler>();
   const tools: Array<{ name: string; execute: (...args: never[]) => Promise<unknown> }> = [];
   const listeners = new Map<string, (payload: unknown) => void>();
@@ -39,7 +39,7 @@ function harness() {
     registerFlag: vi.fn(),
     registerTool: (tool: { name: string; execute: (...args: never[]) => Promise<unknown> }) => { tools.push(tool); },
     getFlag: () => undefined,
-    getSettings: () => ({}),
+    getSettings: overrides.getSettings ?? (() => ({})),
     getAllTools: () => [{ name: "bash", sourceInfo: { path: "" } }],
     events: {
       on(topic: string, handler: (payload: unknown) => void) { listeners.set(topic, handler); },
@@ -57,6 +57,28 @@ const ctx = {
   sessionManager: { getSessionId: () => "session-1" },
   ui: {},
 } as unknown as ExtensionContext;
+
+it("loads when settings are unavailable and resolves activity lazily", async () => {
+  delete process.env.PI_APPROVAL_ACTIVITY;
+  let runtimeReady = false;
+  let settingsCalls = 0;
+  const { handlers } = harness({
+    getSettings: () => {
+      settingsCalls += 1;
+      if (!runtimeReady) throw new Error("Extension runtime not initialized");
+      return { approvalGate: { activity: true } };
+    },
+  });
+  expect(settingsCalls).toBe(0);
+  runtimeReady = true;
+  const result = await handlers.get("user_bash")?.({ command: "printf lazy-activity", cwd: "/tmp" }, ctx) as { operations?: { exec: (command: string, cwd: string, options: { env?: NodeJS.ProcessEnv }) => Promise<unknown> } };
+  expect(result.operations).toBeDefined();
+  const store = new ExecutionActivityStore(join(dir, "approval-gate", "activity"));
+  expect(store.query().busy).toBe(true);
+  const output = await result.operations?.exec("printf lazy-activity", "/tmp", { env: process.env, onData: () => undefined } as never);
+  expect(output).toMatchObject({ exitCode: 0 });
+  expect(store.query().busy).toBe(false);
+});
 
 it("wraps the no-guard no-approval user_bash branch with activity and owns execution", async () => {
   const { handlers } = harness();
