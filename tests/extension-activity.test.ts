@@ -97,3 +97,24 @@ it("serves query/tryAcquire/release over the public activity protocol", async ()
   const released = await request("4", "release", { leaseId: lease.leaseId, token: lease.token });
   expect(released).toMatchObject({ ok: true, result: { released: true } });
 });
+
+it("keeps an approval-in-flight command busy across reload", async () => {
+  const { handlers } = harness();
+  const store = new ExecutionActivityStore(join(dir, "approval-gate", "activity"));
+  const { promise, resolve } = Promise.withResolvers<"deny" | "allow_once">();
+  const approvalCtx = {
+    mode: "tui",
+    hasUI: true,
+    cwd: "/tmp",
+    sessionManager: { getSessionId: () => "session-1" },
+    ui: { custom: () => promise },
+  } as unknown as ExtensionContext;
+  const pending = handlers.get("user_bash")?.({ command: "rm -rf /tmp/activity-fixture", cwd: "/tmp" }, approvalCtx);
+  await new Promise((tick) => setTimeout(tick, 10));
+  expect(store.query().busy).toBe(true);
+  const reloaded = new ExecutionActivityStore(join(dir, "approval-gate", "activity"));
+  expect(reloaded.tryAcquire({ ownerRef: "workflow", requestId: "req-1" })).toEqual({ granted: false, reason: "busy" });
+  resolve("deny");
+  await expect(pending).resolves.toMatchObject({ result: { cancelled: true } });
+  expect(reloaded.query().busy).toBe(false);
+});
