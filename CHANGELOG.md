@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.3
+
+- Depend on `@jackice/pi-ui ^0.11.6` so Pi installations keep one UI copy instead of nesting 0.10.x under the approval dialog.
+
 ## 0.2.2
 
 - Depend on `@jackice/pi-ui ^0.10.0` so Pi installations no longer keep a second 0.4.2 copy of the UI.

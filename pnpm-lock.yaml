@@ -9,8 +9,8 @@ importers:
   .:
     dependencies:
       '@jackice/pi-ui':
-        specifier: ^0.10.0
-        version: 0.10.0
+        specifier: ^0.11.6
+        version: 0.11.6
     devDependencies:
       '@earendil-works/pi-coding-agent':
         specifier: 1.6.0
@@ -325,8 +325,8 @@ packages:
   '@isaacs/nonrecursive-glob-match@1.1.0':
     resolution: {integrity: sha512-GPm/Dbvk5RLmhRnxXIa7nTpK0xtl4E0wj0MslsuNiJ1FIROU+2+9lgUC/dgF7Ey4QCWhfEsgxilMRMCdHPfDfw==}
 
-  '@jackice/pi-ui@0.10.0':
-    resolution: {integrity: sha512-PzGjRuHcqbB3X4ANw5DGUyMsQx3yTUYFu2RUey4qa5fvd+eG970Vb9XEquIkcIDXgg8nHzN7iF2LEQ2pLTzZVQ==}
+  '@jackice/pi-ui@0.11.6':
+    resolution: {integrity: sha512-rWv3F1AFxm3q8I3iVQ/3SLQ7AcV3NZRp3bMn0vUh6dTk2gSSkzId5tAmYCrTMrrQoMddgZJrumvHUdZhFb7Kmg==}
 
   '@jridgewell/sourcemap-codec@1.6.0':
     resolution: {integrity: sha512-T7jf+5zgsZHwNJ4lvQ7/aezbyk0nNX+zJVWpmHA7VYsEx7a7qr5Rg5IbtJFqkgze5Y2sruq1RUY8Q837Od7iFw==}
@@ -1470,7 +1470,7 @@ snapshots:
 
   '@isaacs/nonrecursive-glob-match@1.1.0': {}
 
-  '@jackice/pi-ui@0.10.0':
+  '@jackice/pi-ui@0.11.6':
     dependencies:
       get-east-asian-width: 1.6.0
 
